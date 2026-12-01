@@ -51,8 +51,6 @@
   });
 
   let visible = false;
-  let armed = false; // windows: watching for alt before the list shows up
-  let releaseKey = 'Control'; // 'Alt' on windows
 
   function send(msg) {
     try {
@@ -76,22 +74,15 @@
 
   function hide() {
     visible = false;
-    armed = false;
     try {
       if (host.matches(':popover-open')) host.hidePopover();
     } catch {}
     host.remove();
   }
 
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((msg) => {
     if (!msg) return;
-    if (msg.type === 'tabber:arm') {
-      armed = true;
-      releaseKey = msg.releaseKey || 'Control';
-      // without focus (e.g. typing in the address bar) the page never sees alt go up.
-      sendResponse({ focused: document.hasFocus() });
-    } else if (msg.type === 'tabber:render') {
-      if (msg.releaseKey) releaseKey = msg.releaseKey;
+    if (msg.type === 'tabber:render') {
       show();
       list.render(msg.items, msg.index);
     } else if (msg.type === 'tabber:hide') {
@@ -99,18 +90,11 @@
     }
   });
 
-  // mac: backup for karabiner, the page also sees ctrl being released.
-  // windows: this is how the end of a switch is detected.
+  // backup: if the page has focus, it also sees ctrl being released.
   addEventListener(
     'keyup',
     (e) => {
-      if (!visible && !armed) return;
-      if (e.key === releaseKey) {
-        send({ type: 'tabber:release' });
-      } else if (releaseKey === 'Alt' && !e.altKey) {
-        // alt went up before this script was listening; confirm on the next key.
-        send({ type: 'tabber:release' });
-      }
+      if (visible && e.key === 'Control') send({ type: 'tabber:release' });
     },
     true,
   );

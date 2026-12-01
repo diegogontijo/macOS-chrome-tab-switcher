@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Tabber",
-  "version": "1.1.0",
-  "description": "zen-style tab switching: tabs in recently used order, with an on-screen list. ctrl+tab on mac (with the karabiner rule), alt+q on windows.",
+  "version": "1.0.0",
+  "description": "zen-style ctrl+tab: switch tabs in recently used order, with an on-screen list. works together with the karabiner rule.",
   "minimum_chrome_version": "121",
   "permissions": ["tabs", "scripting", "activeTab", "favicon"],
   "background": {
@@ -10,12 +10,12 @@
   },
   "commands": {
     "mru-next": {
-      "suggested_key": { "default": "Ctrl+Shift+1", "mac": "MacCtrl+Shift+1", "windows": "Alt+Q" },
-      "description": "previous tab (alt+q on windows; karabiner sends this on ctrl+tab on mac)"
+      "suggested_key": { "default": "Ctrl+Shift+1", "mac": "MacCtrl+Shift+1" },
+      "description": "previous tab (karabiner sends this on ctrl+tab)"
     },
     "mru-prev": {
-      "suggested_key": { "default": "Ctrl+Shift+2", "mac": "MacCtrl+Shift+2", "windows": "Alt+Shift+Q" },
-      "description": "move back up the list (alt+shift+q on windows; karabiner sends this on ctrl+shift+tab on mac)"
+      "suggested_key": { "default": "Ctrl+Shift+2", "mac": "MacCtrl+Shift+2" },
+      "description": "move back up the list (karabiner sends this on ctrl+shift+tab)"
     },
     "mru-commit": {
       "suggested_key": { "default": "Ctrl+Shift+3", "mac": "MacCtrl+Shift+3" },
