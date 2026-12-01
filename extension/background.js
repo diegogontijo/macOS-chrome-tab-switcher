@@ -5,8 +5,12 @@
 //   ctrl+shift+tab  -> mru-prev    (move up the list)
 //   release ctrl    -> mru-commit  (go to the highlighted tab)
 //   ctrl+esc        -> mru-cancel  (close without switching)
+//
+// on windows there is no karabiner: alt+q and alt+shift+q are the shortcuts,
+// and the page itself watches for alt being released.
 
 const SHOW_DELAY_MS = 150; // a quick ctrl+tab never shows the list
+const IDLE_COMMIT_MS = 700; // windows: confirm after a pause where alt can't be watched
 const FALLBACK_WIDTH = 480;
 const ROW_HEIGHT = 44;
 const FALLBACK_CHROME_HEIGHT = 44; // popup title bar + padding
@@ -15,6 +19,12 @@ const FALLBACK_MAX_ROWS = 9;
 let session = null;
 let seq = 0;
 let queue = Promise.resolve();
+
+// 'mac' unless chrome says otherwise; only 'win' changes behavior.
+const platform = Promise.resolve()
+  .then(() => chrome.runtime.getPlatformInfo())
+  .then((info) => info.os)
+  .catch(() => 'mac');
 
 // every event goes through a queue, so a "commit" never overtakes
 // a ctrl+tab that is still being processed.
@@ -83,10 +93,12 @@ async function step(direction, tab) {
   if (!session) return start(direction, tab);
   const n = session.tabs.length;
   session.index = (session.index + direction + n) % n;
+  restartIdle(session);
   await render(session);
 }
 
 async function start(direction, tab) {
+  const os = await platform;
   let windowId = tab && tab.windowId;
   if (windowId == null) {
     const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
@@ -105,9 +117,44 @@ async function start(direction, tab) {
     mode: null, // 'overlay' | 'popup'
     popupId: null,
     timer: null,
+    releaseKey: os === 'win' ? 'Alt' : 'Control',
+    armed: false, // windows: page is already watching for alt
+    idleCommit: false, // windows: confirm after a pause instead
+    idleTimer: null,
   };
   session = s;
   s.timer = setTimeout(() => enqueue(() => show(s)), SHOW_DELAY_MS);
+  if (os === 'win') await arm(s);
+}
+
+// windows only: start watching for alt being released right away, so even a
+// quick alt+q gets confirmed. where the page can't watch (protected pages, or
+// focus in the address bar), confirm after a short pause instead.
+async function arm(s) {
+  let focused = false;
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: s.originTabId },
+      files: ['ui.js', 'overlay.js'],
+    });
+    const res = await chrome.tabs.sendMessage(s.originTabId, { type: 'tabber:arm', releaseKey: s.releaseKey });
+    s.armed = true;
+    focused = !!(res && res.focused);
+  } catch {
+    // protected page: show() will fall back to the popup window.
+  }
+  if (!focused) {
+    s.idleCommit = true;
+    restartIdle(s);
+  }
+}
+
+function restartIdle(s) {
+  if (!s.idleCommit) return;
+  clearTimeout(s.idleTimer);
+  s.idleTimer = setTimeout(() => {
+    enqueue(() => (session === s ? commit() : undefined));
+  }, IDLE_COMMIT_MS);
 }
 
 function byRecency(a, b) {
@@ -147,7 +194,7 @@ function faviconUrl(pageUrl) {
 }
 
 function viewState(s) {
-  return { items: s.tabs, index: s.index };
+  return { items: s.tabs, index: s.index, releaseKey: s.releaseKey };
 }
 
 async function show(s) {
@@ -219,13 +266,15 @@ async function cancel() {
 
 function end(s) {
   clearTimeout(s.timer);
+  clearTimeout(s.idleTimer);
   if (session === s) session = null;
 }
 
 async function hideUI(s) {
-  if (s.mode === 'overlay') {
+  if (s.mode === 'overlay' || s.armed) {
     await chrome.tabs.sendMessage(s.originTabId, { type: 'tabber:hide' }).catch(() => {});
-  } else if (s.mode === 'popup') {
+  }
+  if (s.mode === 'popup') {
     if (s.popupId != null) await chrome.windows.remove(s.popupId).catch(() => {});
     await chrome.windows.update(s.windowId, { focused: true }).catch(() => {});
   }
