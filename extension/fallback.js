@@ -12,20 +12,32 @@ function send(msg) {
   chrome.runtime.sendMessage(msg).catch(() => {});
 }
 
+let releaseKey = 'Control'; // 'Alt' on windows
+
 chrome.runtime.sendMessage({ type: 'tabber:getState' }).then((state) => {
-  if (!state) window.close();
-  else list.render(state.items, state.index);
+  if (!state) return window.close();
+  releaseKey = state.releaseKey || 'Control';
+  list.render(state.items, state.index);
 });
 
 chrome.runtime.onMessage.addListener((msg) => {
-  if (msg && msg.type === 'tabber:render') list.render(msg.items, msg.index);
+  if (msg && msg.type === 'tabber:render') {
+    if (msg.releaseKey) releaseKey = msg.releaseKey;
+    list.render(msg.items, msg.index);
+  }
 });
 
 addEventListener('keyup', (e) => {
-  if (e.key === 'Control') send({ type: 'tabber:release' });
+  if (e.key === releaseKey) send({ type: 'tabber:release' });
 });
 
 addEventListener('keydown', (e) => {
+  // windows: alt+q / alt+shift+q, in case chrome doesn't deliver them as commands here.
+  if (releaseKey === 'Alt' && e.altKey && e.code === 'KeyQ') {
+    e.preventDefault();
+    send({ type: 'tabber:step', direction: e.shiftKey ? -1 : 1 });
+    return;
+  }
   // if chrome doesn't deliver the shortcuts to the extension in this window,
   // the page handles the same keys karabiner sends.
   if (e.ctrlKey && e.shiftKey) {
