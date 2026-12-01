@@ -20,7 +20,9 @@ function makeTabs() {
   }));
 }
 
-function load({ tabs = makeTabs(), injectFails = false } = {}) {
+// os: pass 'win' or 'mac' to simulate chrome.runtime.getPlatformInfo (omitted = mac fallback).
+// pageFocused: whether the page has focus when the windows listener is armed.
+function load({ tabs = makeTabs(), injectFails = false, os, pageFocused = true } = {}) {
   const calls = [];
   const on = { command: [], message: [], removed: [], focus: [] };
   const ev = (list) => ({ addListener: (f) => list.push(f) });
@@ -30,12 +32,16 @@ function load({ tabs = makeTabs(), injectFails = false } = {}) {
       onMessage: ev(on.message),
       getURL: (p) => 'chrome-extension://tabber' + p,
       sendMessage: async (m) => calls.push(['runtime.sendMessage', m.type, m.index]),
+      ...(os ? { getPlatformInfo: async () => ({ os }) } : {}),
     },
     tabs: {
       onRemoved: ev(on.removed),
       query: async ({ windowId }) => tabs.filter((t) => t.windowId === windowId).map((t) => ({ ...t })),
       update: async (id, props) => calls.push(['tabs.update', id, props.active]),
-      sendMessage: async (id, m) => calls.push(['tabs.sendMessage', id, m.type, m.index]),
+      sendMessage: async (id, m) => {
+        calls.push(['tabs.sendMessage', id, m.type, m.index]);
+        if (m.type === 'tabber:arm') return { focused: pageFocused };
+      },
     },
     scripting: {
       executeScript: async ({ target }) => {
@@ -199,4 +205,81 @@ test('closing the current tab during a switch cancels', async () => {
   assert.equal(t.session(), null);
   await t.command('mru-commit');
   assert.deepEqual(t.activated(), []);
+});
+
+// ---- windows: alt+q, no karabiner ----
+
+test('windows: quick alt+q starts watching for alt right away and switches on release', async () => {
+  const t = load({ os: 'win' });
+  await t.command('mru-next');
+  assert.ok(t.calls.some((c) => c[0] === 'inject' && c[1] === ID.E), 'listener injected without waiting for the list');
+  assert.ok(t.calls.some((c) => c[2] === 'tabber:arm'));
+  await t.message({ type: 'tabber:release' }); // page saw alt go up
+  assert.deepEqual(t.activated(), [ID.D]);
+  assert.ok(t.calls.some((c) => c[2] === 'tabber:hide'), 'listener disarmed');
+});
+
+test('windows: holding alt and pressing q twice goes to the 3rd most recent', async () => {
+  const t = load({ os: 'win' });
+  await t.command('mru-next');
+  await t.command('mru-next');
+  await t.waitShown();
+  await t.message({ type: 'tabber:release' });
+  assert.deepEqual(t.activated(), [ID.C]);
+});
+
+test('windows: alt+shift+q alone starts from the oldest tab', async () => {
+  const t = load({ os: 'win' });
+  await t.command('mru-prev');
+  await t.message({ type: 'tabber:release' });
+  assert.deepEqual(t.activated(), [ID.A]);
+});
+
+test('windows: with page focus, it waits for alt instead of a timer', async () => {
+  const t = load({ os: 'win' });
+  await t.command('mru-next');
+  await sleep(900);
+  assert.deepEqual(t.activated(), []);
+  assert.notEqual(t.session(), null);
+  await t.message({ type: 'tabber:release' });
+  assert.deepEqual(t.activated(), [ID.D]);
+});
+
+test('windows: focus in the address bar confirms after a short pause', async () => {
+  const t = load({ os: 'win', pageFocused: false });
+  await t.command('mru-next');
+  await t.command('mru-next');
+  await sleep(850);
+  assert.deepEqual(t.activated(), [ID.C]);
+});
+
+test('windows: each alt+q restarts the pause', async () => {
+  const t = load({ os: 'win', pageFocused: false });
+  await t.command('mru-next');
+  await sleep(500);
+  await t.command('mru-next');
+  await sleep(500);
+  assert.deepEqual(t.activated(), [], 'not yet: the second alt+q restarted the pause');
+  await sleep(350);
+  assert.deepEqual(t.activated(), [ID.C]);
+});
+
+test('windows: protected page uses the popup and confirms after a pause', async () => {
+  const t = load({ os: 'win', injectFails: true });
+  await t.command('mru-next');
+  await t.waitShown();
+  assert.ok(t.calls.some((c) => c[0] === 'windows.create' && c[1] === 'popup'));
+  await sleep(700);
+  assert.deepEqual(t.activated(), [ID.D]);
+  assert.ok(t.calls.some((c) => c[0] === 'windows.remove' && c[1] === 99));
+});
+
+test('mac: reported platform keeps the karabiner flow (no early listener, no timer)', async () => {
+  const t = load({ os: 'mac' });
+  await t.command('mru-next');
+  assert.equal(t.calls.some((c) => c[0] === 'inject' || c[2] === 'tabber:arm'), false);
+  await sleep(900);
+  assert.deepEqual(t.activated(), [], 'nothing happens until karabiner sends the commit');
+  await t.command('mru-commit');
+  assert.deepEqual(t.activated(), [ID.D]);
 });
